@@ -4,10 +4,18 @@ import { AppModule } from './app.module.js'; // AppModule - кореневий �
 import { ExpressAdapter } from '@nestjs/platform-express'; // ExpressAdapter - адаптер, що дозволяє NestJS використовувати фреймворк Express.
 import promBundle from 'express-prom-bundle'; // promBundle - бібліотека для інтеграції метрик Prometheus в Express.
 import express from 'express'; // Імпортуємо фреймворк Express.
+// === НОВИЙ ІМПОРТ: для глобальної валідації ===
+import { ValidationPipe } from '@nestjs/common';
+// =============================================
 
 async function bootstrap() {
   const server = express(); // Створюємо екземпляр Express-сервера.
   const app = await NestFactory.create(AppModule, new ExpressAdapter(server)); // Створюємо екземпляр NestJS-додатка, використовуючи Express як базовий сервер.
+  // === НОВИЙ КОД: ГЛОБАЛЬНЕ НАЛАШТУВАННЯ ВАЛІДАЦІЇ ===
+  // Ми активуємо ValidationPipe глобально, щоб він автоматично перевіряв
+  // всі вхідні дані для всіх маршрутів.
+  app.useGlobalPipes(new ValidationPipe());
+  // =============================================
   // Створюємо middleware для метрик.
   const metricsMiddleware = promBundle({ includeMethod: true, includePath: true });
   // Застосовуємо middleware до нашого сервера Express.

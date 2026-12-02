@@ -1,9 +1,10 @@
+// src/bookings/bookings.module.ts
 import { Module } from '@nestjs/common';
-import { BookingsService } from './bookings.service.js';
 import { BookingsController } from './bookings.controller.js';
+import { BookingsService } from './bookings.service.js';
+import { HealthController } from './health.controller.js';
 
 @Module({
+  controllers: [BookingsController, HealthController],
   providers: [BookingsService],
-  controllers: [BookingsController]
-})
-export class BookingsModule {}
+}) export class BookingsModule {}

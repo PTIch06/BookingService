@@ -1,0 +1,26 @@
+version: '3.7'
+services:
+  consul:
+    image: hashicorp/consul:latest
+    container_name: consul
+    ports:
+      - "8500:8500"
+    command: "agent -dev -client=0.0.0.0"
+    healthcheck:
+      test: ["CMD", "consul", "members"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      - consul
+    environment:
+      # Налаштовуємо змінні, які буде використовувати наш startup.sh
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500

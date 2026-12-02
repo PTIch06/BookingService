@@ -9,6 +9,8 @@ import { Controller, Get, Param, Post, Body, NotFoundException, Put, Delete, Htt
 import { BookingsService, Booking } from './bookings.service.js';
 // Використовуємо 'import type' для імпорту інтерфейсу, щоб уникнути помилок TypeScript.
 import type { Booking as BookingType } from './bookings.service.js';
+// НОВЕ: Імпортуємо наш новий DTO, який містить правила валідації.
+import { CreateBookingDto } from './dto/create-booking.dto.js';
 
 // Декоратор @Controller('bookings') визначає базовий маршрут для цього контролера.
 // Усі методи в цьому класі будуть доступні за префіксом /bookings.
@@ -48,9 +50,14 @@ export class BookingsController {
    * Обробляє POST-запити на маршрут /bookings.
    * @param booking - Дані для створення бронювання з тіла запиту.
    * @returns Створене бронювання.
+   *
+   * НОВЕ: Цей метод було оновлено для використання DTO з валідацією.
+   * @Body() booking: CreateBookingDto - тепер ми очікуємо, що тіло запиту
+   * відповідатиме структурі та правилам нашого DTO.
    */
   @Post()
-  create(@Body() booking: Omit<BookingType, 'id'>): BookingType {
+  create(@Body() booking: CreateBookingDto): BookingType {
+    // Тут NestJS гарантує, що дані вже валідні.
     return this.bookingsService.create(booking);
   }
 
@@ -62,7 +69,7 @@ export class BookingsController {
    * @throws NotFoundException, якщо бронювання не знайдено.
    */
   @Put(':id')
-  update(@Param('id') id: string, @Body() booking: Omit<BookingType, 'id'>): BookingType {
+  update(@Param('id') id: string, @Body() booking: CreateBookingDto): BookingType {
     try {
       return this.bookingsService.update(+id, booking);
     } catch (error) {

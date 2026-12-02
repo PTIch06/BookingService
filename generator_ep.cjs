@@ -13,7 +13,8 @@ const generateEpBookings = () => {
   // Цей клас перевіряє, чи система правильно обробляє коректні дані.
   // Ми очікуємо, що цей тест буде успішним.
   const validStartDate = faker.date.future({ years: 1 }); // Генеруємо дату початку в межах одного року в майбутньому.
-  const validEndDate = faker.date.future({ years: 2, refDate: validStartDate }); // Генеруємо дату закінчення, яка гарантовано буде пізнішою за дату початку.
+  //const validEndDate = faker.date.future({ years: 2, refDate: validStartDate }); // Генеруємо дату закінчення, яка гарантовано буде пізнішою за дату початку.
+  const validEndDate = new Date(validStartDate.getTime() + 30 * 24 * 60 * 60 * 1000); // Додаємо 30 днів до дати початку, щоб тривалість була в межах 1-30 днів.
   bookings.push({
     roomId: 'EP-Valid', // Унікальний ID для ідентифікації тесту.
     guestName: faker.person.fullName(), // Генеруємо випадкове ім'я.
