@@ -6,7 +6,6 @@ import promBundle from 'express-prom-bundle'; // promBundle - бібліотек
 import express from 'express'; // Імпортуємо фреймворк Express.
 // === НОВИЙ ІМПОРТ: для глобальної валідації ===
 import { ValidationPipe } from '@nestjs/common';
-// =============================================
 
 async function bootstrap() {
   const server = express(); // Створюємо екземпляр Express-сервера.
