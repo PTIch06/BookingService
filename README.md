@@ -1,124 +1,108 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# BookingService: впровадження CI/CD
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+![CI/CD](https://github.com/PTIch06/BookingService/actions/workflows/main.yml/badge.svg)
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Самостійна робота 1, варіант 7: «Впровадження CI/CD та автоматизація розгортання».
 
-## Description
+BookingService — REST-сервіс бронювання кімнат на NestJS. Він має валідацію через DTO, метрики Prometheus, кластерний режим, Docker-образ і реєстрацію в Consul. У цьому репозиторії додано CI/CD-пайплайн на GitHub Actions. Пайплайн автоматично перевіряє, збирає та публікує сервіс при кожній зміні коду.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Пайплайн
 
-## Project setup
+Конфігурація: [`.github/workflows/main.yml`](.github/workflows/main.yml)
 
-```bash
-$ npm install
+```mermaid
+flowchart LR
+    A[push / pull request<br/>у main] --> B[test<br/>lint · unit · e2e · build]
+    B --> C[docker<br/>збірка образу · smoke-тест<br/>Compose + Consul]
+    C --> D{push у main?}
+    D -- так --> E[deploy<br/>публікація в GHCR]
+    D -- ні, PR --> F[кінець]
 ```
 
-## Compile and run the project
+### Тригери
+
+| Подія | Що запускається |
+|---|---|
+| `push` у `main` | усі три етапи: test → docker → deploy |
+| `pull_request` у `main` | test → docker (перевірка до злиття, без публікації) |
+| `workflow_dispatch` | ручний запуск з вкладки **Actions** |
+
+### Етапи
+
+**1. `test`: безперервна інтеграція**
+
+| Крок | Команда | Що перевіряє |
+|---|---|---|
+| Встановлення залежностей | `npm ci` | точне відтворення версій з `package-lock.json` |
+| Статичний аналіз | `npm run lint` | помилки в коді (oxlint з type-aware правилами) |
+| Unit-тести | `npm run test:cov` | логіку `BookingsService` і `BookingsController` (CRUD, 404) та покриття коду |
+| E2E-тести | `npm run test:e2e` | HTTP API разом з `ValidationPipe`: `/health`, створення бронювання, 400 на невалідні дані, 404 |
+| Компіляція | `npm run build` | що TypeScript збирається без помилок |
+
+Звіт покриття зберігається як артефакт `coverage-report`.
+
+**2. `docker`: збірка образу та інтеграційна перевірка**
+
+Етап запускається лише тоді, коли `test` пройшов успішно (`needs: test`).
+
+1. Образ збирається з `Dockerfile` через Docker Buildx.
+2. `docker compose` піднімає Consul і BookingService так само, як локально.
+3. Пайплайн чекає, поки `/health` почне відповідати.
+4. Smoke-тест надсилає валідний `POST /bookings` і очікує `201`, потім невалідний і очікує `400`.
+5. Пайплайн перевіряє, що сервіс зареєструвався в Consul (`/v1/catalog/service/booking-service`).
+6. Якщо щось впало, у лог виводяться логи контейнерів. Наприкінці контейнери завжди зупиняються.
+
+**3. `deploy`: безперервна доставка**
+
+Цей етап виконується тільки для `push` у `main`. Він публікує образ у GitHub Container Registry з тегами `latest` і `sha-<коміт>`. Тег за SHA дає змогу точно знати, який коміт розгорнуто, і відкотитися до попередньої версії. Для авторизації використовується вбудований `GITHUB_TOKEN`, окремі секрети не потрібні.
+
+Завантажити опублікований образ:
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+docker pull ghcr.io/ptich06/bookingservice:latest
 ```
 
-## Run tests
+### Оптимізації
+
+- **Кеш npm** (`actions/setup-node` з `cache: npm`): залежності не завантажуються заново, поки не змінився `package-lock.json`.
+- **Кеш шарів Docker** (`cache-from/cache-to: type=gha`): незмінні шари, зокрема `npm ci`, беруться з кешу.
+- **`concurrency` з `cancel-in-progress`**: якщо в гілку прийшов новий коміт, застарілий запуск скасовується.
+- **Порядок етапів**: швидкі тести йдуть першими, тож дорога Docker-збірка не запускається для коду, який і так не пройшов би перевірку.
+
+## Локальний запуск
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm ci
+npm run lint
+npm test
+npm run test:e2e
+docker compose up --build   # сервіс на :3000, Consul UI на :8500
 ```
 
-## Deployment
+## Перевірка роботи (етап 4)
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+<!-- Скріншоти покладіть у docs/screenshots/ -->
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+**Успішний запуск пайплайну: усі три етапи зелені**
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
+![Pipeline](docs/screenshots/pipeline-success.png)
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+**Лог етапу `test`: лінтер і тести пройшли**
 
-## Observability
+![Test job](docs/screenshots/test-job.png)
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+**Лог етапу `docker`: smoke-тест і реєстрація в Consul**
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
+![Docker job](docs/screenshots/docker-job.png)
 
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
+**Опублікований образ у GHCR (Packages)**
 
-To add it to this project:
+![GHCR](docs/screenshots/ghcr-package.png)
 
-```bash
-$ npm install @nestjs/observe
-```
+**Автоматичний запуск після невеликої зміни коду**
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/overview) - it takes a single import and an app key.
+![Change run](docs/screenshots/change-run.png)
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## Висновок
 
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Пайплайн автоматизує весь шлях коду від коміту до готового образу. Кожна зміна проходить статичний аналіз, unit- і e2e-тести, збирається в Docker і перевіряється в оточенні з Consul. Лише після цього образ публікується в реєстр. Це знижує ризик потрапляння помилок у робоче середовище і прибирає ручні кроки, які раніше виконувались на кожній практичній. Pull request перевіряється до злиття, тому зламаний код не потрапить у `main`.

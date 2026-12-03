@@ -1,0 +1,167 @@
+# CI/CD-пайплайн для BookingService
+# Етапи: test (лінтер, unit, e2e, збірка) -> docker (збірка образу + smoke-тест у Docker Compose з Consul)
+# -> deploy (публікація образу в GitHub Container Registry, лише для push у main)
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Дозволяє запускати пайплайн вручну з вкладки Actions
+  workflow_dispatch:
+
+# Якщо в ту саму гілку прийшов новий коміт, попередній запуск скасовується
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24
+  IMAGE_NAME: ghcr.io/${{ github.repository }}
+
+jobs:
+  # ---------- ЕТАП 1: Безперервна інтеграція (CI) ----------
+  test:
+    name: Lint, тести та збірка
+    runs-on: ubuntu-latest
+    steps:
+      - name: Отримання коду з репозиторію
+        uses: actions/checkout@v4
+
+      - name: Встановлення Node.js з кешуванням npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Встановлення залежностей
+        run: npm ci
+
+      - name: Статичний аналіз коду (oxlint)
+        run: npm run lint
+
+      - name: Unit-тести з покриттям
+        run: npm run test:cov
+
+      - name: E2E-тести (HTTP API + валідація)
+        run: npm run test:e2e
+
+      - name: Компіляція TypeScript
+        run: npm run build
+
+      - name: Збереження звіту покриття
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 7
+
+  # ---------- ЕТАП 2: Збірка Docker-образу та інтеграційна перевірка ----------
+  docker:
+    name: Docker-образ та smoke-тест
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Отримання коду з репозиторію
+        uses: actions/checkout@v4
+
+      - name: Налаштування Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Образ збирається з тим самим ім'ям, яке дав би docker compose (-p booking-service),
+      # тому compose використовує готовий образ замість повторної збірки.
+      # Шари кешуються в GitHub Actions cache, що прискорює наступні збірки.
+      - name: Збірка Docker-образу
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: booking-service-booking-service:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Запуск Consul та BookingService
+        run: docker compose -p booking-service up -d --no-build
+
+      - name: Очікування готовності сервісу
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/health; then
+              echo " -> сервіс готовий"
+              exit 0
+            fi
+            echo "Спроба $i: сервіс ще не готовий..."
+            sleep 2
+          done
+          echo "Сервіс не запустився за 60 секунд"
+          exit 1
+
+      - name: Smoke-тест API
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/bookings \
+            -H 'Content-Type: application/json' \
+            -d '{"roomId":"101","guestName":"CI","startDate":"2030-01-10","endDate":"2030-01-12"}')
+          echo "POST з валідними даними -> $code"
+          [ "$code" = "201" ]
+
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/bookings \
+            -H 'Content-Type: application/json' \
+            -d '{"roomId":"101","guestName":"","startDate":"2030-01-10","endDate":"2030-01-12"}')
+          echo "POST з порожнім імʼям -> $code"
+          [ "$code" = "400" ]
+
+      - name: Перевірка реєстрації в Consul
+        run: |
+          curl -sf http://localhost:8500/v1/catalog/service/booking-service | tee /dev/stderr | grep -q '"ServiceName":"booking-service"'
+
+      - name: Логи контейнерів (у разі помилки)
+        if: failure()
+        run: docker compose -p booking-service logs
+
+      - name: Зупинка контейнерів
+        if: always()
+        run: docker compose -p booking-service down
+
+  # ---------- ЕТАП 3: Безперервна доставка (CD) ----------
+  deploy:
+    name: Публікація образу в GHCR
+    runs-on: ubuntu-latest
+    needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Отримання коду з репозиторію
+        uses: actions/checkout@v4
+
+      - name: Налаштування Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Авторизація в GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Генерує теги: latest та короткий SHA коміту (ім'я образу автоматично в нижньому регістрі)
+      - name: Формування тегів образу
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest
+            type=sha
+
+      - name: Збірка та публікація образу
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
