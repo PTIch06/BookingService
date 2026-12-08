@@ -12,6 +12,23 @@ services:
       timeout: 2s
       retries: 5
 
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=booking
+      - POSTGRES_PASSWORD=booking
+      - POSTGRES_DB=booking
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
   booking-service:
     build:
       context: .
@@ -19,8 +36,19 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - consul
+      consul:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
       # Налаштовуємо змінні, які буде використовувати наш startup.sh
       - CONSUL_HOST=consul
       - CONSUL_PORT=8500
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=booking
+      - DB_PASSWORD=booking
+      - DB_NAME=booking
+
+volumes:
+  pgdata:
